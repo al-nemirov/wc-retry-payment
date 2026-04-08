@@ -315,8 +315,11 @@ class WC_Retry_Payment {
             $gateways       = WC()->payment_gateways()->payment_gateways();
             $current_method = $order->get_payment_method();
             $first          = true;
+            // Only online payment — no COD, bank transfer, cheque
+            $offline_gateways = [ 'cod', 'bacs', 'cheque' ];
             foreach ( $gateways as $gw_id => $gw ) :
                 if ( $gw->enabled !== 'yes' ) continue;
+                if ( in_array( $gw_id, $offline_gateways, true ) ) continue;
                 $checked = ( $gw_id === $current_method || ( ! $current_method && $first ) ) ? 'checked' : '';
                 $first   = false;
             ?>
@@ -418,7 +421,8 @@ class WC_Retry_Payment {
         $gateway_id = sanitize_text_field( $_POST['payment_method'] ?? '' );
         $gateways   = WC()->payment_gateways()->payment_gateways();
 
-        if ( ! isset( $gateways[ $gateway_id ] ) || $gateways[ $gateway_id ]->enabled !== 'yes' ) {
+        $offline_gateways = [ 'cod', 'bacs', 'cheque' ];
+        if ( ! isset( $gateways[ $gateway_id ] ) || $gateways[ $gateway_id ]->enabled !== 'yes' || in_array( $gateway_id, $offline_gateways, true ) ) {
             $this->render_page( $order, $token, 'Выбранный способ оплаты недоступен.' );
             return;
         }
@@ -515,8 +519,8 @@ class WC_Retry_Payment {
         }
 
         $order_total = $order->get_total();
-        $is_after    = ( $method_id === 'yd_self_after' );
-        $payment_sum = $is_after ? $order_total : 0;
+        // Always 0 — retry page is online payment only, never COD
+        $payment_sum = 0;
         $surch       = $method->get_option( 'surch' ) !== '' ? (int) $method->get_option( 'surch' ) : 1;
 
         $city  = $order->get_billing_city() ?: $order->get_shipping_city();
