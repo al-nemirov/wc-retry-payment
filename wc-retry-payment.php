@@ -92,6 +92,12 @@ class WC_Retry_Payment {
             return false;
         }
 
+        // Don't allow payment for cancelled/refunded/trashed orders
+        $blocked_statuses = [ 'cancelled', 'refunded', 'trash', 'failed' ];
+        if ( in_array( $order->get_status(), $blocked_statuses, true ) ) {
+            return false;
+        }
+
         return $order;
     }
 
@@ -420,6 +426,15 @@ class WC_Retry_Payment {
         $gateway = $gateways[ $gateway_id ];
         $order->set_payment_method( $gateway_id );
         $order->set_payment_method_title( $gateway->get_title() );
+
+        // Audit trail
+        $note_parts = [ 'Клиент инициировал оплату через ссылку повторной оплаты.' ];
+        $note_parts[] = 'Способ оплаты: ' . $gateway->get_title();
+        if ( $new_pvz_code ) {
+            $note_parts[] = 'ПВЗ изменён на: ' . $new_pvz_address;
+        }
+        $order->add_order_note( implode( ' ', $note_parts ) );
+
         $order->save();
 
         // Token will be marked as used automatically when order status changes
@@ -438,7 +453,8 @@ class WC_Retry_Payment {
             $this->render_page( $order, $token, 'Не удалось инициировать оплату. Попробуйте ещё раз или выберите другой способ оплаты.' );
 
         } catch ( \Exception $e ) {
-            $this->render_page( $order, $token, 'Ошибка: ' . $e->getMessage() );
+            error_log( 'WC Retry Payment error for order #' . $order->get_id() . ': ' . $e->getMessage() );
+            $this->render_page( $order, $token, 'Произошла ошибка при создании платежа. Попробуйте ещё раз или выберите другой способ оплаты.' );
         }
     }
 
@@ -606,13 +622,14 @@ class WC_Retry_Payment {
         <script>
         function wcRetryCopy() {
             var input = document.getElementById('retry-url');
-            if (input) {
-                navigator.clipboard.writeText(input.value).then(function() {
-                    var btn = event.target;
-                    btn.textContent = 'Скопировано!';
-                    setTimeout(function() { btn.textContent = 'Копировать'; }, 2000);
-                });
-            }
+            if (!input) return;
+            navigator.clipboard.writeText(input.value).then(function() {
+                var btn = document.querySelector('[onclick*="wcRetryCopy"]');
+                if (!btn) return;
+                var orig = btn.innerHTML;
+                btn.innerHTML = '\u2714 \u0421\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d\u043e!';
+                setTimeout(function() { btn.innerHTML = orig; }, 2000);
+            });
         }
         function wcRetryGenerate(orderId) {
             var box = document.getElementById('retry-link-box');
@@ -660,6 +677,14 @@ class WC_Retry_Payment {
         $order->update_meta_data( self::META_EXPIRY, $expiry );
         $order->update_meta_data( self::META_USED, '' );
         $order->save();
+
+        $user = wp_get_current_user();
+        $order->add_order_note(
+            sprintf( 'Создана ссылка повторной оплаты (действует до %s). Создал: %s',
+                date_i18n( 'd.m.Y H:i', $expiry ),
+                $user->display_name ?: $user->user_login
+            )
+        );
 
         wp_send_json_success( [
             'url'    => site_url( '/retry-payment/' . $token . '/' ),
